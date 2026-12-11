@@ -385,7 +385,7 @@ export default function ExpandedPlayer() {
 
       <div className="relative mx-auto flex h-full max-w-md flex-col px-[23px] pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] pt-[calc(max(env(safe-area-inset-top,0px),1.25rem)+0.5rem)] md:max-w-lg">
         {/* ───── A. Header: teks saja di tengah (ketuk judul = perkecil pemutar) ───── */}
-        <header className="text-center">
+        <header className="order-first text-center">
           <button onClick={() => p().setExpanded(false)} aria-label="Perkecil pemutar" className="block w-full">
             <h1 className="truncate text-[20px] font-medium leading-[1.2]">{lyricsOpen ? 'Lirik' : 'Sedang Diputar'}</h1>
             <p className="truncate text-[14px] leading-[1.3] text-white/60">Antrean · {index + 1} dari {total}</p>
@@ -393,7 +393,7 @@ export default function ExpandedPlayer() {
         </header>
 
         {/* ───── B. Video / sampul + C. info lagu ───── */}
-        <div className={lyricsOpen ? 'mt-3 flex items-center gap-3' : `flex min-h-0 flex-1 flex-col justify-center gap-4 py-3 short:gap-2 short:py-1`}>
+        <div className={lyricsOpen ? 'mt-2 flex items-center gap-3' : `flex min-h-0 flex-1 flex-col justify-center gap-4 py-3 short:gap-2 short:py-1`}>
           {artMode ? (
             lyricsOpen ? (
               <div className="shrink-0">

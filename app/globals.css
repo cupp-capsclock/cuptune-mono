@@ -490,3 +490,26 @@ html[data-perf='lite'] .aod-glass { background: rgb(30 30 30 / 0.72); }
   html[data-theme='light'] .side-item:not([aria-current='page']):hover { background: radial-gradient(120% 140% at 25% 0%, rgb(255 255 255 / 0.9), transparent 60%), rgb(255 255 255 / 0.45); border-color: rgb(0 0 0 / 0.06); box-shadow: inset 0 1px 1px #fff, 0 3px 8px -4px rgb(0 0 0 / 0.15); }
 }
 html[data-motion='off'] .side-item { transition-duration: .01ms; }
+
+/* ───── Lirik: tengah layar, perpindahan berbasis transform/opacity (lihat components/LyricStage.tsx) ───── */
+.lyr-vp { touch-action: none; user-select: none; -webkit-user-select: none; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 84%, transparent 100%); }
+.lyr-track { will-change: transform; }
+.lyr-intro { display: flex; justify-content: center; padding: 0.9rem 0; color: #fff; opacity: 0; transition: opacity .5s ease; }
+.lyr-intro[data-on='1'] { opacity: 0.9; }
+.lyr-line { display: block; width: 100%; color: #fff; opacity: 0.2; transform: scale(0.9); -webkit-tap-highlight-color: transparent;
+  transition: opacity .55s ease, transform .65s var(--ease-liquid), text-shadow .55s ease; }
+.lyr-line[data-s='a0'] { opacity: 1; transform: scale(1); text-shadow: 0 0 26px rgb(255 255 255 / 0.22); }
+.lyr-line[data-s='n1'] { opacity: 0.52; transform: scale(0.94); }
+.lyr-line[data-s='n2'] { opacity: 0.38; transform: scale(0.92); }
+.lyr-line[data-s='n3'] { opacity: 0.28; transform: scale(0.91); }
+.lyr-line[data-s='n4'] { opacity: 0.2; transform: scale(0.9); }
+.lyr-line[data-s='p1'] { opacity: 0.34; transform: scale(0.93); }
+.lyr-line[data-s='p2'] { opacity: 0.24; transform: scale(0.91); }
+.lyr-line[data-s='p3'] { opacity: 0.17; transform: scale(0.9); }
+.lyr-line[data-s='p4'] { opacity: 0.12; transform: scale(0.9); }
+@media (hover: hover) { .lyr-line:not([data-s='a0']):hover { opacity: 0.8; } }
+.lyr-vp:not([data-ready]) .lyr-line, .lyr-vp:not([data-ready]) .lyr-intro { transition: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion='on']) .lyr-line, html:not([data-motion='on']) .lyr-intro { transition: none; } }
+html[data-motion='off'] .lyr-line, html[data-motion='off'] .lyr-intro { transition: none; }

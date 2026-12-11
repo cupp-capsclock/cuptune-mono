@@ -1,12 +1,16 @@
 'use client';
-import { Loader2, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+/* eslint-disable react-hooks/exhaustive-deps */
+import { Loader2, Maximize2, Minimize2, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ClientApiError } from '@/lib/api';
-import { activeIndex, bestMatch, clearChoice, guessQuery, loadSaved, saveChoice, searchCandidates, toLyrics } from '@/lib/lyrics';
+import { bestMatch, clearChoice, guessQuery, loadSaved, saveChoice, searchCandidates, toLyrics } from '@/lib/lyrics';
 import type { Candidate, Lyrics } from '@/lib/lyrics';
+import { enterFs, exitFs, fsElement, onFsChange } from '@/lib/fullscreen';
 import { fmtTime } from '@/lib/format';
 import { usePlayer } from '@/stores/player';
 import { useProgress } from '@/stores/progress';
+import LyricStage from './LyricStage';
 
 type State =
   | { k: 'loading' }
@@ -14,44 +18,27 @@ type State =
   | { k: 'none'; cands: Candidate[] }
   | { k: 'error'; msg: string };
 
-const LINE_CLS = [
-  'scale-100 opacity-100',
-  'scale-[0.94] opacity-50',
-  'scale-[0.92] opacity-30',
-  'scale-[0.9] opacity-[0.18]',
-];
-
-/** Satu baris lirik. Di-memo: saat baris aktif berganti hanya baris yang levelnya (jarak dari baris aktif) berubah yang dirender ulang. */
-const Line = memo(function Line({ i, text, t, offset, lv, setRef }: { i: number; text: string; t: number; offset: number; lv: 0 | 1 | 2 | 3; setRef: (i: number, el: HTMLButtonElement | null) => void }) {
+/** Garis progres tipis di dasar layar penuh (non-interaktif). */
+function FsProgress() {
+  const pct = useProgress((s) => (s.duration > 0 ? Math.min(1, s.position / s.duration) : 0));
   return (
-    <button
-      ref={(el) => setRef(i, el)}
-      onClick={() => usePlayer.getState().seek(Math.max(0, t - offset))}
-      aria-label={`Loncat ke ${fmtTime(t)}`}
-      aria-current={lv === 0 ? 'true' : undefined}
-      className={`block w-full origin-left px-1 py-2 text-left text-[26px] font-bold leading-tight tracking-tight transition-[opacity,transform] duration-300 ease-out ${LINE_CLS[lv]}`}
-      style={lv === 0 ? { textShadow: '0 0 24px rgb(var(--cover) / 0.55)' } : undefined}
-    >
-      {text || '♪'}
-    </button>
+    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/10">
+      <div className="h-full origin-left bg-white/45 transition-transform duration-500 ease-linear" style={{ transform: `scaleX(${pct})` }} />
+    </div>
   );
-});
+}
 
 export default function LyricsPanel({ onClose }: { onClose: () => void }) {
   const track = usePlayer((s) => s.queue[s.index]);
   const [st, setSt] = useState<State>({ k: 'loading' });
   const [searching, setSearching] = useState(false);
   const [offset, setOffset] = useState(0); // detik; + = lirik lebih cepat
+  const [fs, setFs] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const lineEls = useRef<(HTMLButtonElement | null)[]>([]);
-  const pauseAuto = useRef(0);
   const touchY = useRef<{ y: number; top: number } | null>(null);
-  const setLineRef = useCallback((i: number, el: HTMLButtonElement | null) => {
-    lineEls.current[i] = el;
-  }, []);
+  const sawFs = useRef(false); // layar penuh benar-benar aktif lewat Fullscreen API
 
   const lines = st.k === 'ok' ? st.lyrics.synced : null;
-  const idx = useProgress((s) => (lines ? activeIndex(lines, s.position + 0.25 + offset) : -1));
 
   // Muat lirik saat lagu berganti: pilihan tersimpan → pencarian otomatis (hanya jika cocok yakin).
   const tid = track?.id;
@@ -60,7 +47,6 @@ export default function LyricsPanel({ onClose }: { onClose: () => void }) {
     let off = false;
     setOffset(0);
     setSearching(false);
-    lineEls.current = [];
     const saved = loadSaved(track.id);
     if (saved) {
       setSt({ k: 'ok', lyrics: toLyrics(saved) });
@@ -78,16 +64,7 @@ export default function LyricsPanel({ onClose }: { onClose: () => void }) {
     return () => {
       off = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tid]);
-
-  // Auto-scroll ke baris aktif (berhenti 3,5 dtk setelah pengguna menggulir sendiri).
-  useEffect(() => {
-    if (idx < 0 || Date.now() < pauseAuto.current) return;
-    const c = box.current, el = lineEls.current[idx];
-    if (!c || !el) return;
-    c.scrollTo({ top: el.offsetTop - c.clientHeight * 0.38 + el.clientHeight / 2, behavior: 'smooth' });
-  }, [idx]);
 
   const choose = useCallback(
     (c: Candidate) => {
@@ -99,16 +76,74 @@ export default function LyricsPanel({ onClose }: { onClose: () => void }) {
     [track],
   );
 
+  // ── Layar penuh lirik: Fullscreen API bila ada, overlay CSS sebagai fallback (mis. iPhone Safari) ──
+  const openFs = () => {
+    void enterFs(); // harus langsung di dalam gesture klik
+    setFs(true);
+  };
+  const closeFs = useCallback(() => {
+    setFs(false);
+    sawFs.current = false;
+    void exitFs();
+  }, []);
+  useEffect(() => {
+    const off = onFsChange(() => {
+      if (fsElement()) sawFs.current = true;
+      else if (sawFs.current) {
+        sawFs.current = false; // keluar lewat gesture sistem / tombol back
+        setFs(false);
+      }
+    });
+    return () => {
+      off();
+      if (sawFs.current) void exitFs();
+    };
+  }, []);
+  useEffect(() => {
+    if (!fs) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // jangan ikut menutup panel lirik di belakangnya
+      closeFs();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [fs, closeFs]);
+
   if (!track) return null;
 
-  const bump = () => (pauseAuto.current = Date.now() + 3500);
+  const plainView = (cls: string) => (
+    <div
+      ref={box}
+      onTouchStart={(e) => (touchY.current = { y: e.touches[0].clientY, top: box.current?.scrollTop ?? 0 })}
+      onTouchEnd={(e) => {
+        const s = touchY.current;
+        touchY.current = null;
+        if (!fs && s && s.top <= 0 && (box.current?.scrollTop ?? 0) <= 0 && e.changedTouches[0].clientY - s.y > 90) onClose();
+      }}
+      className={`no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain whitespace-pre-wrap py-4 text-center font-semibold leading-relaxed text-white/80 ${cls}`}
+    >
+      {st.k === 'ok' && st.lyrics.plain}
+    </div>
+  );
+
+  const research = () => {
+    clearChoice(track.id);
+    setSearching(false);
+    setSt({ k: 'loading' });
+    const q = guessQuery(track);
+    searchCandidates({ title: q.title, artist: q.artist })
+      .then((c) => {
+        const m = bestMatch(c, q.title, track.durationSec);
+        setSt(m ? { k: 'ok', lyrics: toLyrics(m) } : { k: 'none', cands: c });
+      })
+      .catch(() => setSt({ k: 'error', msg: 'Gagal memuat lirik.' }));
+  };
 
   return (
-    <div data-lyrics className="relative flex min-h-0 flex-1 flex-col">
-      <div className="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
-        <span className="truncate">
-          {st.k === 'ok' ? (lines ? 'Lirik sinkron' : 'Lirik biasa (tanpa sinkronisasi)') : 'Lirik'} · sumber LRCLIB
-        </span>
+    <div data-lyrics className="relative order-[-1] flex min-h-0 flex-1 flex-col">
+      <div className="mb-1 mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+        <span className="truncate">{st.k === 'ok' ? (lines ? 'Sinkron · LRCLIB' : 'Tanpa sinkronisasi · LRCLIB') : 'Lirik'}</span>
         <span className="flex items-center gap-1">
           {lines && (
             <span className="flex items-center rounded-full bg-white/10 px-1" role="group" aria-label="Geser sinkronisasi lirik">
@@ -120,28 +155,18 @@ export default function LyricsPanel({ onClose }: { onClose: () => void }) {
           <button onClick={() => setSearching((v) => !v)} aria-label="Cari lirik lain" aria-pressed={searching} className={`press flex h-9 w-9 items-center justify-center rounded-full ${searching ? 'bg-accent text-accent-fg' : 'bg-white/10'}`}>
             <Search size={16} aria-hidden="true" />
           </button>
+          {lines && (
+            <button onClick={openFs} aria-label="Lirik layar penuh" data-tip="Layar penuh" className="press flex h-9 w-9 items-center justify-center rounded-full bg-white/10">
+              <Maximize2 size={16} aria-hidden="true" />
+            </button>
+          )}
         </span>
       </div>
 
-      {searching ? (
-        <SearchBox
-          key={track.id}
-          initial={guessQuery(track)}
-          onPick={choose}
-          onReset={() => {
-            clearChoice(track.id);
-            setSearching(false);
-            setSt({ k: 'loading' });
-            const q = guessQuery(track);
-            searchCandidates({ title: q.title, artist: q.artist })
-              .then((c) => {
-                const m = bestMatch(c, q.title, track.durationSec);
-                setSt(m ? { k: 'ok', lyrics: toLyrics(m) } : { k: 'none', cands: c });
-              })
-              .catch(() => setSt({ k: 'error', msg: 'Gagal memuat lirik.' }));
-          }}
-          onClose={() => setSearching(false)}
-        />
+      {fs ? (
+        <div className="min-h-0 flex-1" /> /* panggung lirik sedang tampil di layar penuh (hanya satu instans yang hidup) */
+      ) : searching ? (
+        <SearchBox key={track.id} initial={guessQuery(track)} onPick={choose} onReset={research} onClose={() => setSearching(false)} />
       ) : st.k === 'loading' ? (
         <div className="flex flex-1 items-center justify-center text-muted" role="status">
           <Loader2 className="animate-spin" size={22} aria-label="Memuat lirik" />
@@ -156,44 +181,45 @@ export default function LyricsPanel({ onClose }: { onClose: () => void }) {
           onAction={() => setSearching(true)}
         />
       ) : lines ? (
-        <div
-          ref={box}
-          onTouchStart={(e) => {
-            bump();
-            touchY.current = { y: e.touches[0].clientY, top: box.current?.scrollTop ?? 0 };
-          }}
-          onTouchMove={bump}
-          onWheel={bump}
-          onTouchEnd={(e) => {
-            const s = touchY.current;
-            touchY.current = null;
-            if (s && s.top <= 0 && (box.current?.scrollTop ?? 0) <= 0 && e.changedTouches[0].clientY - s.y > 90) onClose(); // tarik ke bawah dari atas = tutup lirik
-          }}
-          className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-smooth py-[30%] [mask-image:linear-gradient(to_bottom,transparent,#000_14%,#000_82%,transparent)]"
-        >
-          {lines.map((l, i) => (
-            <Line key={i} i={i} text={l.text} t={l.t} offset={offset} lv={Math.min(Math.abs(i - idx), 3) as 0 | 1 | 2 | 3} setRef={setLineRef} />
-          ))}
-        </div>
+        <LyricStage lines={lines} offset={offset} onPullClose={onClose} />
       ) : (
-        <div
-          ref={box}
-          onTouchStart={(e) => (touchY.current = { y: e.touches[0].clientY, top: box.current?.scrollTop ?? 0 })}
-          onTouchEnd={(e) => {
-            const s = touchY.current;
-            touchY.current = null;
-            if (s && s.top <= 0 && (box.current?.scrollTop ?? 0) <= 0 && e.changedTouches[0].clientY - s.y > 90) onClose();
-          }}
-          className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain whitespace-pre-wrap py-4 text-lg font-semibold leading-relaxed text-fg/80"
-        >
-          {st.k === 'ok' && st.lyrics.plain}
-        </div>
+        plainView('text-lg')
       )}
-      {st.k === 'ok' && !searching && (
+      {st.k === 'ok' && !searching && !fs && (
         <p className="mt-1 truncate text-center text-[11px] text-muted">
           {st.lyrics.title} — {st.lyrics.artist}
         </p>
       )}
+
+      {fs &&
+        createPortal(
+          <div data-lyrics data-noswipe role="dialog" aria-label="Lirik layar penuh" className="fixed inset-0 z-[88] touch-none overflow-hidden bg-black text-white">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_45%_at_50%_0%,rgb(255_255_255/0.06),transparent_70%)]" />
+            <button
+              onClick={closeFs}
+              aria-label="Keluar layar penuh"
+              autoFocus
+              className="press absolute right-[max(env(safe-area-inset-right),0.75rem)] top-[max(env(safe-area-inset-top),0.75rem)] z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/70 backdrop-blur-sm transition-colors hover:text-white"
+            >
+              <Minimize2 size={19} aria-hidden="true" />
+            </button>
+            <div className="relative flex h-full flex-col px-[max(env(safe-area-inset-left),1.25rem)] py-[max(env(safe-area-inset-top),1rem)] pb-[max(env(safe-area-inset-bottom),1rem)]">
+              {lines ? (
+                <LyricStage lines={lines} offset={offset} fs />
+              ) : st.k === 'ok' ? (
+                plainView('text-[clamp(22px,5vw,34px)] mx-auto max-w-3xl')
+              ) : st.k === 'loading' ? (
+                <div className="flex flex-1 items-center justify-center text-white/60" role="status">
+                  <Loader2 className="animate-spin" size={24} aria-label="Memuat lirik" />
+                </div>
+              ) : (
+                <p className="m-auto text-center text-lg text-white/60">{st.k === 'error' ? st.msg : 'Lirik belum tersedia'}</p>
+              )}
+            </div>
+            <FsProgress />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
